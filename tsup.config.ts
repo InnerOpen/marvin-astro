@@ -14,5 +14,7 @@ export default defineConfig({
   format: ['esm'],
   dts: true,
   clean: true,
+  // The dev runner loads Vite from the site (Astro brings it): never bundled into this package.
+  external: ['vite'],
   sourcemap: true,
 });
