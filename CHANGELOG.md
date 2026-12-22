@@ -1,3 +1,10 @@
+# [2.6.0](https://github.com/InnerOpen/marvin-astro/compare/v2.5.0...v2.6.0) (2026-12-22)
+
+
+### Features
+
+* **site-users:** sign-in for the people who use a site (Marvin Site users) ([#4](https://github.com/InnerOpen/marvin-astro/issues/4)) ([a7a8166](https://github.com/InnerOpen/marvin-astro/commit/a7a8166b21fdc61a3ffa9b9556f1c0a87fb7bf48))
+
 # [2.5.0](https://github.com/InnerOpen/marvin-astro/compare/v2.4.0...v2.5.0) (2026-11-23)
 
 
