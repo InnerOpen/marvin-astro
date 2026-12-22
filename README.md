@@ -476,23 +476,32 @@ verification tags. No styling, no site coupling.
 
 `@inneropen/marvin-astro/site-users` is the one piece of server a site needs to let people sign in through Marvin's Site users: plain Fetch API handlers (`Request` in, `Response` out) that run in a Cloudflare Pages Function, an Astro endpoint, or anything else that speaks Fetch. They hold the site's API client (the `marvin_sk_` token with the Site Sign-in permission, never sent to a browser), swap the one-time code Marvin sends back after a sign-in for a session, keep it in an HttpOnly cookie, and pass the person's own calls on to Marvin. A site can sign people in with its own form (`passwordSignIn`: works for site accounts and for the workspace's team members) or send them to Marvin's hosted sign-in page and take the sign-in over when they come back (`signIn` and `callback`: site accounts only, and the site's address must be set in Marvin under Settings > Site users, because that is the only place Marvin sends a sign-in back to). With no site address set, invitation and reset emails link to Marvin's own pages, so a site can start with only `passwordSignIn`.
 
+Four small entry points, so a site holds only one-line wrappers:
+
+| Import | What it is |
+|---|---|
+| `@inneropen/marvin-astro/site-users` | `createSiteUsers(config)`: the Fetch handlers (`passwordSignIn`, `signIn`, `callback`, `signOut`, `me`, `proxy`) and `siteUsersConfigFromEnv`. |
+| `@inneropen/marvin-astro/site-users/pages` | `pagesFunctions()`: the same handlers as Cloudflare Pages Functions, configured from the Pages environment; a site that has not set it up answers 503 with a plain message. |
+| `@inneropen/marvin-astro/site-users/client` | What a page's script uses: `loadPerson()`, `signIn()`, `createRecordsClient({ route })` (list, get, remove, file) and `describePerson`. All go to the site's own address; none carries a token. |
+| `@inneropen/marvin-astro/site-users/dev` | `siteUsersDev()`: an Astro integration that runs the site's `functions/` from Node during `astro dev` (no Cloudflare tooling needed). |
+
 ```ts
-import { createSiteUsers, siteUsersConfigFromEnv } from '@inneropen/marvin-astro/site-users';
+// functions/auth/password.ts   (one line each; the same shape for sign-in, callback, sign-out, me and the proxy)
+import { pagesFunctions } from '@inneropen/marvin-astro/site-users/pages';
+export const onRequest = pagesFunctions({ afterSignIn: '/studio/' }).passwordSignIn;
+// functions/auth/sign-out.ts     -> .signOut        (POST)
+// functions/api/me.ts            -> .me             (GET: { signedIn, person })
+// functions/api/me/[[path]].ts   -> .proxy          (/api/me/... as the signed-in person)
+// functions/auth/sign-in.ts + callback.ts -> .signIn / .callback  (only for the hand-over to Marvin's hosted page)
 
-// functions/auth/[[route]].ts (Cloudflare Pages)
-export const onRequest = ({ request, env }) => {
-  const site = createSiteUsers(siteUsersConfigFromEnv(env, { afterSignIn: '/studio/' }));
-  const { pathname } = new URL(request.url);
-  if (pathname === '/auth/password') return site.passwordSignIn(request); // the site's own form: POST { email, password } (accounts and team members)
-  if (pathname === '/auth/sign-in') return site.signIn(request);     // or the hand-over: to Marvin's sign-in page and back (accounts only)
-  if (pathname === '/auth/callback') return site.callback(request);  // back with a code: session cookie
-  if (pathname === '/auth/sign-out') return site.signOut(request);   // POST
-  return new Response('Not found', { status: 404 });
-};
+// astro.config.mjs (local development only; the build and Pages never see it)
+import { siteUsersDev } from '@inneropen/marvin-astro/site-users/dev';
+export default defineConfig({ integrations: [siteUsersDev()] });
 
-// functions/api/me/[[path]].ts
-export const onRequest = ({ request, env }) => createSiteUsers(siteUsersConfigFromEnv(env)).proxy(request); // /api/me/... as the signed-in person
-// functions/api/me.ts: site.me(request) answers { signedIn, person } for the page's own script
+// in a page's script
+import { createRecordsClient, loadPerson, signIn } from '@inneropen/marvin-astro/site-users/client';
+const person = await loadPerson();
+const projects = createRecordsClient({ route: 'projects' }); // the route the package gave the record type
 ```
 
 Environment: `MARVIN_API_URL`, `MARVIN_WORKSPACE_SLUG`, `MARVIN_APP_CLIENT_TOKEN` (a secret), `MARVIN_HOSTED_SIGN_IN_URL` (the workspace's sign-in page, shown on Marvin's Site users page), `SITE_URL`. The proxy passes on only the calls a person's own pages make (`me`, `me/password`, `my/...`), only with a session, and a change only from the site's own origin; the browser never sees the session token or the API client.

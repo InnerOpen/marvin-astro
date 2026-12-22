@@ -1,0 +1,200 @@
+/**
+ * The browser side of Marvin's Site users for a site: who is signed in, the site's own sign-in form, and a client for the person's own
+ * records. Every call goes to the site's own address (the handlers in `@inneropen/marvin-astro/site-users`, running as Pages Functions or
+ * an endpoint), never to Marvin, and none of them carries a token: the sign-in is a cookie only the server reads. `fetch` is a parameter so
+ * tests run against a stand-in. No imports, nothing Node or Astro: it runs in a page's script.
+ */
+
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+const defaultFetch: FetchLike = (input, init) => globalThis.fetch(input, init);
+
+/** Who is signed in, as the site shows it. `kind` "user" is a team member of the workspace, "account" a site account. */
+export interface SitePerson {
+  kind: 'account' | 'user';
+  email: string;
+  fullName: string | null;
+  role: string | null;
+}
+
+/** A person made safe from whatever the server said (null when it is not one). */
+export function personFrom(raw: unknown): SitePerson | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.email !== 'string') return null;
+  return {
+    kind: r.kind === 'user' ? 'user' : 'account',
+    email: r.email,
+    fullName: typeof r.fullName === 'string' && r.fullName ? r.fullName : null,
+    role: typeof r.role === 'string' ? r.role : null,
+  };
+}
+
+/** "Name (email)" or just the email, for a header or an account page. */
+export const describePerson = (person: Pick<SitePerson, 'email' | 'fullName'>): string =>
+  person.fullName ? `${person.fullName} (${person.email})` : person.email;
+
+/** Who is signed in, or null. A server that cannot answer is "nobody", so a page falls back to its signed-out state. */
+export async function loadPerson(options: { fetch?: FetchLike; endpoint?: string } = {}): Promise<SitePerson | null> {
+  const doFetch = options.fetch ?? defaultFetch;
+  try {
+    const response = await doFetch(options.endpoint ?? '/api/me', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { signedIn?: boolean; person?: unknown };
+    return body?.signedIn && body.person ? personFrom(body.person) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type SignInErrorCode = 'invalid' | 'locked' | 'unavailable' | 'network';
+
+export class SignInError extends Error {
+  readonly code: SignInErrorCode;
+  constructor(code: SignInErrorCode, message: string) {
+    super(message);
+    this.name = 'SignInError';
+    this.code = code;
+  }
+}
+
+/** Sign in with the site's own form. Resolves to the person; a SignInError says plainly why not. */
+export async function signIn(options: { email: string; password: string; fetch?: FetchLike; endpoint?: string }): Promise<SitePerson> {
+  const doFetch = options.fetch ?? defaultFetch;
+  const email = String(options.email ?? '').trim();
+  if (!email || !options.password) throw new SignInError('invalid', 'Enter your email and password.');
+  let response: Response;
+  try {
+    response = await doFetch(options.endpoint ?? '/auth/password', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: options.password }),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+  } catch {
+    throw new SignInError('network', "Could not reach the site's sign-in. Check your connection and try again.");
+  }
+  if (response.status === 401) throw new SignInError('invalid', "That email and password don't match.");
+  if (response.status === 429) throw new SignInError('locked', 'Too many attempts. Try again in a few minutes.');
+  if (!response.ok) throw new SignInError('unavailable', 'Sign-in is not available right now.');
+  const body = (await response.json().catch(() => null)) as { signedIn?: boolean; person?: unknown } | null;
+  const person = body?.signedIn ? personFrom(body.person) : null;
+  if (!person) throw new SignInError('unavailable', 'Sign-in is not available right now.');
+  return person;
+}
+
+export type RecordsErrorCode = 'signed-out' | 'missing' | 'server' | 'timeout' | 'network';
+
+export class RecordsError extends Error {
+  readonly code: RecordsErrorCode;
+  readonly status: number | null;
+  constructor(code: RecordsErrorCode, message: string, status: number | null = null) {
+    super(message);
+    this.name = 'RecordsError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** A record as Marvin gives it: its id, the kind, the fields the package declared, and when it was made and last changed. */
+export interface SiteRecord {
+  id: string;
+  type: string;
+  data: Record<string, unknown>;
+  createdAt: string | null;
+  updateAt: string | null;
+}
+
+export interface RecordsClient {
+  /** Every record of this kind the person has (pages of 100, at most 20 pages). */
+  list(): Promise<SiteRecord[]>;
+  get(id: string): Promise<SiteRecord>;
+  /** Delete one (and the files it holds). */
+  remove(id: string): Promise<void>;
+  /** A file the person owns, as bytes; null when it cannot be fetched (a picture is a courtesy). */
+  file(fileId: string): Promise<Uint8Array | null>;
+}
+
+/**
+ * The person's own records of one kind, by the route the package gave it (`projects`). `base` is where the site's proxy is (`/api/me`).
+ * A 401 is "signed-out", a 404 "missing", anything else a plain message; nothing leaks a token because there is none to leak.
+ */
+export function createRecordsClient(options: { route: string; fetch?: FetchLike; base?: string; timeoutMs?: number }): RecordsClient {
+  const doFetch = options.fetch ?? defaultFetch;
+  const base = (options.base ?? '/api/me').replace(/\/+$/, '');
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const PAGE = 100;
+  const MAX_PAGES = 20;
+
+  async function call(method: string, path: string, as: 'json' | 'bytes' = 'json'): Promise<unknown> {
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), timeoutMs);
+    try {
+      const response = await doFetch(`${base}/${path}`, {
+        method,
+        headers: { Accept: as === 'json' ? 'application/json' : '*/*' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: control.signal,
+      });
+      if (response.status === 401) throw new RecordsError('signed-out', 'You are signed out. Sign in again.', 401);
+      if (response.status === 404) throw new RecordsError('missing', 'That is not in your space.', 404);
+      if (!response.ok) throw new RecordsError('server', `The site answered ${response.status}.`, response.status);
+      if (response.status === 204) return null;
+      if (as === 'bytes') return new Uint8Array(await response.arrayBuffer());
+      return await response.json().catch(() => null);
+    } catch (error) {
+      if (error instanceof RecordsError) throw error;
+      if ((error as { name?: string })?.name === 'AbortError') throw new RecordsError('timeout', 'The site took too long to answer.');
+      throw new RecordsError('network', 'Could not reach the site.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const route = encodeURIComponent(options.route);
+  const asRecord = (raw: unknown): SiteRecord => {
+    const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    return {
+      id: String(r.id ?? ''),
+      type: String(r.type ?? ''),
+      data: r.data && typeof r.data === 'object' ? (r.data as Record<string, unknown>) : {},
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : null,
+      updateAt: typeof r.updateAt === 'string' ? r.updateAt : null,
+    };
+  };
+
+  return {
+    async list() {
+      const records: SiteRecord[] = [];
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const batch = (await call('GET', `my/${route}?limit=${PAGE}&offset=${page * PAGE}`)) as { items?: unknown[] } | null;
+        const items = Array.isArray(batch?.items) ? batch.items : [];
+        records.push(...items.map(asRecord));
+        if (items.length < PAGE) break;
+      }
+      return records;
+    },
+    async get(id) {
+      return asRecord(await call('GET', `my/${route}/${encodeURIComponent(id)}`));
+    },
+    async remove(id) {
+      await call('DELETE', `my/${route}/${encodeURIComponent(id)}`);
+    },
+    async file(fileId) {
+      try {
+        return (await call('GET', `my/files/${encodeURIComponent(fileId)}`, 'bytes')) as Uint8Array;
+      } catch {
+        return null;
+      }
+    },
+  };
+}

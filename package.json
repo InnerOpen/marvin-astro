@@ -25,6 +25,18 @@
     "./site-users": {
       "types": "./dist/siteUsers.d.ts",
       "import": "./dist/siteUsers.js"
+    },
+    "./site-users/client": {
+      "types": "./dist/siteUsersClient.d.ts",
+      "import": "./dist/siteUsersClient.js"
+    },
+    "./site-users/pages": {
+      "types": "./dist/siteUsersPages.d.ts",
+      "import": "./dist/siteUsersPages.js"
+    },
+    "./site-users/dev": {
+      "types": "./dist/siteUsersDev.d.ts",
+      "import": "./dist/siteUsersDev.js"
     }
   },
   "files": [
