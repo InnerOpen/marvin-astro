@@ -54,6 +54,9 @@ export interface SitePerson {
 }
 
 export interface SiteUsers {
+  /** The site's own sign-in form: a POST of `{ email, password }` (JSON) from this site's pages. Works for site accounts and for the workspace's team members. */
+  passwordSignIn(request: Request): Promise<Response>;
+  /** The hand-over: to Marvin's hosted sign-in page and back (site accounts only; needs the site address set in Marvin). */
   signIn(request: Request): Promise<Response>;
   callback(request: Request): Promise<Response>;
   signOut(request: Request): Promise<Response>;
@@ -146,7 +149,36 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
   };
   const visitorIp = (request: Request) => request.headers.get('cf-connecting-ip');
 
+  const sessionCookieFor = (token: string, expiresAt: string): string | null => {
+    const lasts = (Date.parse(expiresAt) - now()) / 1000;
+    return Number.isFinite(lasts) && lasts > 0 ? cookie(sessionName, token, { maxAge: lasts, secure }) : null;
+  };
+
   return {
+    async passwordSignIn(request) {
+      if (request.method.toUpperCase() !== 'POST') return json({ detail: 'Method not allowed.' }, 405);
+      if (request.headers.get('origin') !== site.origin) return json({ detail: 'Not allowed from there.' }, 403);
+      const length = Number(request.headers.get('content-length') ?? '0');
+      if (Number.isFinite(length) && length > 4096) return json({ detail: 'Too large.' }, 413);
+      const given = (await request.json().catch(() => null)) as { email?: unknown; password?: unknown } | null;
+      const email = typeof given?.email === 'string' ? given.email.trim() : '';
+      const password = typeof given?.password === 'string' ? given.password : '';
+      if (!email || !password || email.length > 254 || password.length > 1024) return json({ detail: 'Enter your email and password.' }, 422);
+      let answer: Response;
+      try {
+        answer = await marvin('POST', '/sign-in', { json: { email, password }, visitorIp: visitorIp(request) });
+      } catch {
+        return json({ detail: 'Marvin could not be reached.' }, 502);
+      }
+      if (answer.status === 429) return json({ detail: 'Too many attempts. Try again in a few minutes.' }, 429, { 'retry-after': answer.headers.get('retry-after') ?? '60' });
+      if (answer.status === 401 || answer.status === 403) return json({ detail: "That email and password don't match." }, 401);
+      if (!answer.ok) return json({ detail: 'Sign-in is not available right now.' }, 502);
+      const body = (await answer.json().catch(() => null)) as { sessionToken?: string; expiresAt?: string; me?: SitePerson } | null;
+      const set = body?.sessionToken && body.expiresAt ? sessionCookieFor(body.sessionToken, body.expiresAt) : null;
+      if (!set || !body?.me) return json({ detail: 'Sign-in is not available right now.' }, 502);
+      return json({ signedIn: true, person: body.me }, 200, { 'set-cookie': set });
+    },
+
     async signIn(request) {
       const wanted = new URL(request.url).searchParams.get('return');
       const back = isLocalPath(wanted) ? wanted : config.afterSignIn ?? '/';

@@ -61,6 +61,59 @@ describe('sign in', () => {
   });
 });
 
+describe('the site own sign-in form', () => {
+  const form = (body: unknown, headers: Record<string, string> = { origin: 'https://studio.example.com' }) =>
+    req('/auth/password', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
+  const ok = () =>
+    new Response(JSON.stringify({ sessionToken: 'marvin_ap_TOKEN', expiresAt: '2026-12-29T12:00:00Z', me: { kind: 'user', email: 'a@t.test', role: 'OWNER' } }), { status: 200 });
+
+  it('signs a person in with the API client, keeps the session in a cookie and hands back who they are, never the token', async () => {
+    const { site, calls } = setup(ok);
+    const res = await site.passwordSignIn(form({ email: ' a@t.test ', password: 'pw' }, { origin: 'https://studio.example.com', 'cf-connecting-ip': '203.0.113.9' }));
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ signedIn: true, person: { kind: 'user', email: 'a@t.test', role: 'OWNER' } });
+    expect(text).not.toContain('marvin_ap_'); // the browser is never given the session token
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ email: 'a@t.test', password: 'pw' });
+    expect(calls[0]?.url).toBe('https://api.example.com/api/app-users/my-space/sign-in');
+    const headers = calls[0]?.init.headers as Record<string, string>;
+    expect(headers.authorization).toBe('Bearer marvin_sk_SECRET');
+    expect(headers['x-app-visitor-ip']).toBe('203.0.113.9');
+    expect(res.headers.get('set-cookie')).toMatch(/^marvin_site_session=marvin_ap_TOKEN;.*HttpOnly.*Max-Age=604800/);
+  });
+
+  it('answers a wrong password and a lock plainly, and sets no session', async () => {
+    const wrong = setup(() => new Response('{}', { status: 401 }));
+    const a = await wrong.site.passwordSignIn(form({ email: 'a@t.test', password: 'no' }));
+    expect(a.status).toBe(401);
+    expect(a.headers.get('set-cookie')).toBeNull();
+    const locked = setup(() => new Response('{}', { status: 429, headers: { 'retry-after': '900' } }));
+    const b = await locked.site.passwordSignIn(form({ email: 'a@t.test', password: 'no' }));
+    expect(b.status).toBe(429);
+    expect(b.headers.get('retry-after')).toBe('900');
+    expect(b.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('takes only a POST from this site with a small body of an email and a password', async () => {
+    const { site, calls } = setup(ok);
+    expect((await site.passwordSignIn(req('/auth/password'))).status).toBe(405);
+    expect((await site.passwordSignIn(form({ email: 'a@t.test', password: 'pw' }, {}))).status).toBe(403);
+    expect((await site.passwordSignIn(form({ email: 'a@t.test', password: 'pw' }, { origin: 'https://evil.test' }))).status).toBe(403);
+    expect((await site.passwordSignIn(form({ email: '', password: 'pw' }))).status).toBe(422);
+    expect((await site.passwordSignIn(form({ email: 'a@t.test' }))).status).toBe(422);
+    expect((await site.passwordSignIn(form({ email: 'a@t.test', password: 'p'.repeat(2000) }))).status).toBe(422);
+    expect((await site.passwordSignIn(form({ email: 'a@t.test', password: 'pw' }, { origin: 'https://studio.example.com', 'content-length': '999999' }))).status).toBe(413);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('answers 502 when Marvin cannot be reached', async () => {
+    const { site } = setup(() => {
+      throw new Error('network');
+    });
+    expect((await site.passwordSignIn(form({ email: 'a@t.test', password: 'pw' }))).status).toBe(502);
+  });
+});
+
 describe('callback', () => {
   const callback = (extra = '') => `/auth/callback?code=CODE1&state=STATE123${extra}`;
   const good = () => new Response(JSON.stringify({ sessionToken: 'marvin_ap_TOKEN', expiresAt: '2026-12-29T12:00:00Z', me: {} }), { status: 200 });

@@ -474,7 +474,7 @@ verification tags. No styling, no site coupling.
 
 ## Sign-in for the people who use the site (Marvin Site users)
 
-`@inneropen/marvin-astro/site-users` is the one piece of server a site needs to let people sign in through Marvin's Site users: plain Fetch API handlers (`Request` in, `Response` out) that run in a Cloudflare Pages Function, an Astro endpoint, or anything else that speaks Fetch. They hold the site's API client (the `marvin_sk_` token with the Site Sign-in permission, never sent to a browser), swap the one-time code Marvin sends back after a sign-in for a session, keep it in an HttpOnly cookie, and pass the person's own calls on to Marvin. The sign-in itself is Marvin's hosted page; the site's address must be set in Marvin (Settings > Site users), because that is the only place Marvin sends a sign-in back to.
+`@inneropen/marvin-astro/site-users` is the one piece of server a site needs to let people sign in through Marvin's Site users: plain Fetch API handlers (`Request` in, `Response` out) that run in a Cloudflare Pages Function, an Astro endpoint, or anything else that speaks Fetch. They hold the site's API client (the `marvin_sk_` token with the Site Sign-in permission, never sent to a browser), swap the one-time code Marvin sends back after a sign-in for a session, keep it in an HttpOnly cookie, and pass the person's own calls on to Marvin. A site can sign people in with its own form (`passwordSignIn`: works for site accounts and for the workspace's team members) or send them to Marvin's hosted sign-in page and take the sign-in over when they come back (`signIn` and `callback`: site accounts only, and the site's address must be set in Marvin under Settings > Site users, because that is the only place Marvin sends a sign-in back to). With no site address set, invitation and reset emails link to Marvin's own pages, so a site can start with only `passwordSignIn`.
 
 ```ts
 import { createSiteUsers, siteUsersConfigFromEnv } from '@inneropen/marvin-astro/site-users';
@@ -483,7 +483,8 @@ import { createSiteUsers, siteUsersConfigFromEnv } from '@inneropen/marvin-astro
 export const onRequest = ({ request, env }) => {
   const site = createSiteUsers(siteUsersConfigFromEnv(env, { afterSignIn: '/studio/' }));
   const { pathname } = new URL(request.url);
-  if (pathname === '/auth/sign-in') return site.signIn(request);     // to Marvin's sign-in page
+  if (pathname === '/auth/password') return site.passwordSignIn(request); // the site's own form: POST { email, password } (accounts and team members)
+  if (pathname === '/auth/sign-in') return site.signIn(request);     // or the hand-over: to Marvin's sign-in page and back (accounts only)
   if (pathname === '/auth/callback') return site.callback(request);  // back with a code: session cookie
   if (pathname === '/auth/sign-out') return site.signOut(request);   // POST
   return new Response('Not found', { status: 404 });
