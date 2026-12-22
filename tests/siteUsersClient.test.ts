@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { createRecordsClient, describePerson, loadPerson, personFrom, RecordsError, signIn, SignInError } from '../src/siteUsersClient.js';
+
+const answer = (status: number, body: unknown = {}) => async () => new Response(status === 204 ? null : JSON.stringify(body), { status });
+
+describe('who is signed in', () => {
+  it('comes from the site, and anything else is nobody', async () => {
+    const person = { kind: 'account', email: 'a@t.test', fullName: 'Ann', role: null };
+    expect(await loadPerson({ fetch: answer(200, { signedIn: true, person }) })).toEqual({ kind: 'account', email: 'a@t.test', fullName: 'Ann', role: null });
+    expect(await loadPerson({ fetch: answer(200, { signedIn: false }) })).toBeNull();
+    expect(await loadPerson({ fetch: answer(502) })).toBeNull();
+    expect(await loadPerson({ fetch: async () => { throw new Error('offline'); } })).toBeNull();
+  });
+
+  it('makes a person safe and describes them', () => {
+    expect(personFrom(null)).toBeNull();
+    expect(personFrom({ email: 3 })).toBeNull();
+    expect(personFrom({ email: 'a@t.test', kind: 'user', role: 'OWNER', fullName: '' })).toEqual({ kind: 'user', email: 'a@t.test', fullName: null, role: 'OWNER' });
+    expect(describePerson({ email: 'a@t.test', fullName: 'Ann' })).toBe('Ann (a@t.test)');
+    expect(describePerson({ email: 'a@t.test', fullName: null })).toBe('a@t.test');
+  });
+});
+
+describe('signing in', () => {
+  it('posts the form to the site, same-origin, and returns the person', async () => {
+    let seen: { url: string; init?: RequestInit } | undefined;
+    const fetch = async (url: string, init?: RequestInit) => {
+      seen = { url, init };
+      return new Response(JSON.stringify({ signedIn: true, person: { email: 'a@t.test', kind: 'account' } }), { status: 200 });
+    };
+    const person = await signIn({ email: ' a@t.test ', password: 'pw', fetch });
+    expect(person.email).toBe('a@t.test');
+    expect(seen?.url).toBe('/auth/password');
+    expect(seen?.init?.credentials).toBe('same-origin');
+    expect(JSON.parse(String(seen?.init?.body))).toEqual({ email: 'a@t.test', password: 'pw' });
+  });
+
+  it('says why in plain words when it cannot', async () => {
+    const why = (fetch: (u: string) => Promise<Response>) => signIn({ email: 'a@t.test', password: 'pw', fetch }).then(() => null, (e: SignInError) => [e.code, e.message]);
+    expect(await why(answer(401))).toEqual(['invalid', "That email and password don't match."]);
+    expect((await why(answer(429)))?.[0]).toBe('locked');
+    expect((await why(answer(502)))?.[0]).toBe('unavailable');
+    expect((await why(answer(200, { signedIn: true, person: null })))?.[0]).toBe('unavailable');
+    expect((await why(async () => { throw new Error('offline'); }))?.[0]).toBe('network');
+    await expect(signIn({ email: '', password: 'x', fetch: answer(200) })).rejects.toBeInstanceOf(SignInError); // nothing is sent for an empty form
+  });
+});
+
+describe('a person own records', () => {
+  const record = (id: string) => ({ id, type: 'project', data: { name: id }, createdAt: '2026-12-22T00:00:00Z', updateAt: null });
+
+  it('lists every page of one kind through the proxy and reads, deletes and fetches files', async () => {
+    const calls: string[] = [];
+    const fetch = async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method} ${url}`);
+      if (url.includes('offset=0')) return new Response(JSON.stringify({ items: Array.from({ length: 100 }, (_, i) => record(`r${i}`)) }));
+      if (url.includes('offset=100')) return new Response(JSON.stringify({ items: [record('last')] }));
+      if (url.includes('/my/files/')) return new Response(new Uint8Array([1, 2, 3]));
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      return new Response(JSON.stringify(record('one')));
+    };
+    const client = createRecordsClient({ route: 'projects', fetch });
+    expect((await client.list()).map((r) => r.id).slice(-2)).toEqual(['r99', 'last']);
+    expect((await client.get('one')).data).toEqual({ name: 'one' });
+    await client.remove('one');
+    expect(await client.file('f 1')).toEqual(new Uint8Array([1, 2, 3]));
+    expect(calls).toContain('GET /api/me/my/projects?limit=100&offset=0');
+    expect(calls).toContain('DELETE /api/me/my/projects/one');
+    expect(calls).toContain('GET /api/me/my/files/f%201');
+  });
+
+  it('names a sign-out, a missing record and a failure, and a file that cannot be fetched is only null', async () => {
+    const code = (status: number) => createRecordsClient({ route: 'projects', fetch: answer(status) }).get('x').then(() => null, (e: RecordsError) => e.code);
+    expect(await code(401)).toBe('signed-out');
+    expect(await code(404)).toBe('missing');
+    expect(await code(500)).toBe('server');
+    expect(await createRecordsClient({ route: 'projects', fetch: async () => { throw new Error('offline'); } }).get('x').then(() => null, (e: RecordsError) => e.code)).toBe('network');
+    expect(await createRecordsClient({ route: 'projects', fetch: answer(500) }).file('f')).toBeNull();
+  });
+});
