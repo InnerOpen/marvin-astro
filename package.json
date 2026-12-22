@@ -21,7 +21,11 @@
     "./components": "./src/components/index.ts",
     "./components/registry": "./src/components/registry.ts",
     "./components/integration": "./src/components/integration.ts",
-    "./components/*": "./src/components/*"
+    "./components/*": "./src/components/*",
+    "./site-users": {
+      "types": "./dist/siteUsers.d.ts",
+      "import": "./dist/siteUsers.js"
+    }
   },
   "files": [
     "dist",

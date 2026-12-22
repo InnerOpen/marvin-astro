@@ -1,0 +1,221 @@
+import { describe, expect, it } from 'vitest';
+import { createSiteUsers, isLocalPath, siteUsersConfigFromEnv, type SiteUsersConfig } from '../src/siteUsers.js';
+
+const NOW = Date.parse('2026-12-22T12:00:00Z');
+
+interface Call {
+  url: string;
+  init: RequestInit & { duplex?: string };
+}
+
+function setup(answer: (call: Call) => Response | Promise<Response> = () => new Response('{}', { status: 200 }), extra: Partial<SiteUsersConfig> = {}) {
+  const calls: Call[] = [];
+  const config: SiteUsersConfig = {
+    apiUrl: 'https://api.example.com/',
+    workspaceSlug: 'my-space',
+    clientToken: 'marvin_sk_SECRET',
+    hostedSignInUrl: 'https://marvin.example.com/site/my-space/sign-in',
+    siteUrl: 'https://studio.example.com',
+    fetch: (async (url: string, init: RequestInit) => {
+      const call = { url, init } as Call;
+      calls.push(call);
+      return answer(call);
+    }) as unknown as typeof fetch,
+    randomState: () => 'STATE123',
+    now: () => NOW,
+    ...extra,
+  };
+  return { site: createSiteUsers(config), calls };
+}
+
+const req = (path: string, init: RequestInit & { cookie?: string; headers?: Record<string, string> } = {}) =>
+  new Request(`https://studio.example.com${path}`, { ...init, headers: { ...(init.cookie ? { cookie: init.cookie } : {}), ...init.headers } });
+
+const cookiesOf = (res: Response) => res.headers.getSetCookie();
+
+describe('sign in', () => {
+  it('sends the visitor to Marvin with where to come back to and a state, kept in a cookie only the server reads', async () => {
+    const { site } = setup();
+    const res = await site.signIn(req('/auth/sign-in'));
+    expect(res.status).toBe(302);
+    const to = new URL(res.headers.get('location') ?? '');
+    expect(`${to.origin}${to.pathname}`).toBe('https://marvin.example.com/site/my-space/sign-in');
+    expect(to.searchParams.get('redirect')).toBe('https://studio.example.com/auth/callback');
+    expect(to.searchParams.get('state')).toBe('STATE123');
+    const [state] = cookiesOf(res);
+    expect(state).toMatch(/^marvin_site_state=STATE123\.%2F;/);
+    expect(state).toMatch(/HttpOnly/);
+    expect(state).toMatch(/SameSite=Lax/);
+    expect(state).toMatch(/Secure/);
+    expect(state).toMatch(/Max-Age=600/);
+  });
+
+  it('remembers a page of this site to return to, and ignores anything else', async () => {
+    const { site } = setup();
+    const ok = cookiesOf(await site.signIn(req('/auth/sign-in?return=/studio/projects/')))[0];
+    expect(decodeURIComponent(ok?.split(';')[0]?.split('.')[1] ?? '')).toBe('/studio/projects/');
+    for (const bad of ['https://evil.test/', '//evil.test', '/\\evil', 'javascript:1']) {
+      const c = cookiesOf(await site.signIn(req(`/auth/sign-in?return=${encodeURIComponent(bad)}`)))[0];
+      expect(decodeURIComponent(c?.split(';')[0]?.split('.')[1] ?? '')).toBe('/');
+    }
+  });
+});
+
+describe('callback', () => {
+  const callback = (extra = '') => `/auth/callback?code=CODE1&state=STATE123${extra}`;
+  const good = () => new Response(JSON.stringify({ sessionToken: 'marvin_ap_TOKEN', expiresAt: '2026-12-29T12:00:00Z', me: {} }), { status: 200 });
+
+  it('swaps the code for a session with the API client, keeps it in a cookie and goes where the visitor was going', async () => {
+    const { site, calls } = setup(good);
+    const res = await site.callback(req(callback(), { cookie: 'marvin_site_state=STATE123.%2Fstudio%2Fprojects%2F', headers: { 'cf-connecting-ip': '203.0.113.9' } }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://api.example.com/api/app-users/my-space/exchange');
+    const headers = calls[0]?.init.headers as Record<string, string>;
+    expect(headers.authorization).toBe('Bearer marvin_sk_SECRET');
+    expect(headers['x-app-visitor-ip']).toBe('203.0.113.9');
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ code: 'CODE1', redirectUri: 'https://studio.example.com/auth/callback' });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/studio/projects/');
+    const [session, state] = cookiesOf(res);
+    expect(session).toMatch(/^marvin_site_session=marvin_ap_TOKEN;/);
+    expect(session).toMatch(/HttpOnly/);
+    expect(session).toMatch(/Max-Age=604800/); // a week, from the answer's own expiry
+    expect(state).toMatch(/^marvin_site_state=;.*Max-Age=0/);
+  });
+
+  it('refuses a missing or different state without asking Marvin anything', async () => {
+    const { site, calls } = setup(good);
+    for (const cookie of [undefined, 'marvin_site_state=OTHER.%2F', 'marvin_site_state=.%2F']) {
+      const res = await site.callback(req(callback(), { cookie }));
+      expect(res.headers.get('location')).toBe('/sign-in/?error=1');
+      expect(cookiesOf(res).some((c) => c.startsWith('marvin_site_session=') && !c.includes('Max-Age=0'))).toBe(false);
+    }
+    expect((await site.callback(req('/auth/callback?state=STATE123', { cookie: 'marvin_site_state=STATE123.%2F' }))).headers.get('location')).toBe('/sign-in/?error=1');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('sends the visitor to the sign-in error page when Marvin refuses the code or cannot be reached, and sets no session', async () => {
+    const refused = setup(() => new Response('{"detail":"nope"}', { status: 400 }));
+    const a = await refused.site.callback(req(callback(), { cookie: 'marvin_site_state=STATE123.%2F' }));
+    expect(a.headers.get('location')).toBe('/sign-in/?error=1');
+    expect(cookiesOf(a).every((c) => !c.startsWith('marvin_site_session=marvin_ap'))).toBe(true);
+    const down = setup(() => {
+      throw new Error('network');
+    });
+    expect((await down.site.callback(req(callback(), { cookie: 'marvin_site_state=STATE123.%2F' }))).headers.get('location')).toBe('/sign-in/?error=1');
+  });
+
+  it('does not take a return address that is not a page of this site from the cookie', async () => {
+    const { site } = setup(good);
+    const res = await site.callback(req(callback(), { cookie: `marvin_site_state=STATE123.${encodeURIComponent('//evil.test')}` }));
+    expect(res.headers.get('location')).toBe('/');
+  });
+});
+
+describe('who and sign out', () => {
+  it('says nobody without a cookie, and who with one', async () => {
+    const { site, calls } = setup(() => new Response(JSON.stringify({ kind: 'account', email: 'a@t.test' }), { status: 200 }));
+    expect(await (await site.me(req('/api/me'))).json()).toEqual({ signedIn: false });
+    expect(calls).toHaveLength(0);
+    const signedIn = await (await site.me(req('/api/me', { cookie: 'marvin_site_session=marvin_ap_T' }))).json();
+    expect(signedIn).toEqual({ signedIn: true, person: { kind: 'account', email: 'a@t.test' } });
+    expect((calls[0]?.init.headers as Record<string, string>)['x-app-session']).toBe('marvin_ap_T');
+  });
+
+  it('forgets a sign-in Marvin says has ended', async () => {
+    const { site } = setup(() => new Response('{}', { status: 401 }));
+    const res = await site.me(req('/api/me', { cookie: 'marvin_site_session=marvin_ap_T' }));
+    expect((await res.json()).signedIn).toBe(false);
+    expect(res.headers.get('set-cookie')).toMatch(/marvin_site_session=;.*Max-Age=0/);
+  });
+
+  it('ends the sign-in at Marvin and in the browser', async () => {
+    const { site, calls } = setup();
+    const res = await site.signOut(req('/auth/sign-out', { method: 'POST', cookie: 'marvin_site_session=marvin_ap_T' }));
+    expect(calls[0]?.url).toBe('https://api.example.com/api/app-users/my-space/sign-out');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/');
+    expect(res.headers.get('set-cookie')).toMatch(/marvin_site_session=;.*Max-Age=0/);
+  });
+});
+
+describe('proxy', () => {
+  const signedIn = { cookie: 'marvin_site_session=marvin_ap_T' };
+
+  it('passes a person own calls to Marvin with the API client and their session, never with what the browser sent as authority', async () => {
+    const { site, calls } = setup(() => new Response('{"items":[]}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    const res = await site.proxy(req('/api/me/my/projects?limit=5', { ...signedIn, headers: { authorization: 'Bearer EVIL', 'x-app-session': 'EVIL', 'cf-connecting-ip': '203.0.113.9' } }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items: [] });
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(calls[0]?.url).toBe('https://api.example.com/api/app-users/my-space/my/projects?limit=5');
+    const headers = calls[0]?.init.headers as Record<string, string>;
+    expect(headers.authorization).toBe('Bearer marvin_sk_SECRET');
+    expect(headers['x-app-session']).toBe('marvin_ap_T');
+    expect(headers['x-app-visitor-ip']).toBe('203.0.113.9');
+  });
+
+  it('needs a sign-in', async () => {
+    const { site, calls } = setup();
+    expect((await site.proxy(req('/api/me/my/projects'))).status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('only passes on the calls a person own pages make', async () => {
+    const { site, calls } = setup();
+    for (const path of ['exchange', 'sign-in', 'accept-invite', 'refresh', 'claim', 'handoff', 'about', 'my', 'my/', 'my/projects/not-an-id', '../x', 'my/../exchange', 'my//projects', 'my/%2e%2e/exchange', 'my/projects%2Fx', 'my/a/b/c']) {
+      expect((await site.proxy(req(`/api/me/${path}`, signedIn))).status, path).toBe(404);
+    }
+    expect((await site.proxy(req('/elsewhere', signedIn))).status).toBe(404);
+    expect(calls).toHaveLength(0);
+    for (const path of ['me', 'me/password', 'my/privacy', 'my/export', 'my/files', 'my/records', 'my/projects', `my/projects/${'a'.repeat(8)}-aaaa-aaaa-aaaa-${'b'.repeat(12)}`]) {
+      expect((await site.proxy(req(`/api/me/${path}`, signedIn))).status, path).toBe(200);
+    }
+  });
+
+  it('lets a change through only from this site own pages', async () => {
+    const { site, calls } = setup();
+    const body = JSON.stringify({ data: { name: 'x' } });
+    const post = (origin?: string) => site.proxy(req('/api/me/my/projects', { method: 'POST', body, ...signedIn, headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) } }));
+    expect((await post()).status).toBe(403);
+    expect((await post('https://evil.test')).status).toBe(403);
+    expect(calls).toHaveLength(0);
+    expect((await post('https://studio.example.com')).status).toBe(200);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.duplex).toBe('half'); // the body is streamed through, not held
+    expect((calls[0]?.init.headers as Record<string, string>)['content-type']).toBe('application/json');
+  });
+
+  it('forgets the cookie when Marvin says the sign-in is over, and passes a download through', async () => {
+    const ended = setup(() => new Response('{"detail":"Not signed in."}', { status: 401 }));
+    const res = await ended.site.proxy(req('/api/me/my/export', signedIn));
+    expect(res.status).toBe(401);
+    expect(res.headers.get('set-cookie')).toMatch(/marvin_site_session=;.*Max-Age=0/);
+    const file = setup(() => new Response('PDFBYTES', { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="a.pdf"', 'set-cookie': 'x=y', 'x-secret': 'no' } }));
+    const download = await file.site.proxy(req(`/api/me/my/files/${'a'.repeat(8)}-aaaa-aaaa-aaaa-${'b'.repeat(12)}`, signedIn));
+    expect(await download.text()).toBe('PDFBYTES');
+    expect(download.headers.get('content-disposition')).toBe('attachment; filename="a.pdf"');
+    expect(download.headers.get('set-cookie')).toBeNull();
+    expect(download.headers.get('x-secret')).toBeNull();
+  });
+
+  it('answers 502 when Marvin cannot be reached', async () => {
+    const { site } = setup(() => {
+      throw new Error('network');
+    });
+    expect((await site.proxy(req('/api/me/me', signedIn))).status).toBe(502);
+  });
+});
+
+describe('helpers', () => {
+  it('knows a page of this site from anything else', () => {
+    for (const ok of ['/', '/studio/projects/?a=1']) expect(isLocalPath(ok), ok).toBe(true);
+    for (const bad of ['', 'studio', '//evil.test', '/\\evil', 'https://evil.test', '/a\nb', null, 3]) expect(isLocalPath(bad), String(bad)).toBe(false);
+  });
+
+  it('reads its configuration from the environment and names what is missing', () => {
+    const env = { MARVIN_API_URL: 'https://api.example.com', MARVIN_WORKSPACE_SLUG: 's', MARVIN_APP_CLIENT_TOKEN: 't', MARVIN_HOSTED_SIGN_IN_URL: 'https://m.example.com/site/s/sign-in', SITE_URL: 'https://x.example.com' };
+    expect(siteUsersConfigFromEnv(env, { afterSignIn: '/studio/' })).toMatchObject({ apiUrl: 'https://api.example.com', clientToken: 't', afterSignIn: '/studio/' });
+    expect(() => siteUsersConfigFromEnv({ ...env, MARVIN_APP_CLIENT_TOKEN: ' ' })).toThrow('MARVIN_APP_CLIENT_TOKEN is not set');
+  });
+});

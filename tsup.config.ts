@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     types: 'src/types.ts',
+    siteUsers: 'src/siteUsers.ts',
     'renderers/index': 'src/renderers/index.ts',
   },
   outDir: 'dist',
