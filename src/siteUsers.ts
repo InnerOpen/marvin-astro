@@ -20,8 +20,8 @@ export interface SiteUsersConfig {
   workspaceSlug: string;
   /** The site's API client token (`marvin_sk_…`, with the Site Sign-in permission). A secret: only ever on the server. */
   clientToken: string;
-  /** Marvin's hosted sign-in page for the workspace, e.g. `https://marvin.example.com/site/my-workspace/sign-in`. */
-  hostedSignInUrl: string;
+  /** Marvin's hosted sign-in page for the workspace, e.g. `https://marvin.example.com/site/my-workspace/sign-in`. Only the hosted hand-over needs it (`signIn`); the site's own form (`passwordSignIn`) works without. */
+  hostedSignInUrl?: string;
   /** This site's own address with no path, as the workspace has it in Settings > Site users (Marvin only ever sends a sign-in back to it). */
   siteUrl: string;
   /** Where Marvin sends the visitor back to, on this site. Default `/auth/callback`. */
@@ -80,7 +80,7 @@ export function siteUsersConfigFromEnv(env: Record<string, unknown>, extra: Part
     apiUrl: need('MARVIN_API_URL'),
     workspaceSlug: need('MARVIN_WORKSPACE_SLUG'),
     clientToken: need('MARVIN_APP_CLIENT_TOKEN'),
-    hostedSignInUrl: need('MARVIN_HOSTED_SIGN_IN_URL'),
+    hostedSignInUrl: typeof env.MARVIN_HOSTED_SIGN_IN_URL === 'string' && env.MARVIN_HOSTED_SIGN_IN_URL.trim() ? env.MARVIN_HOSTED_SIGN_IN_URL.trim() : undefined,
     siteUrl: need('SITE_URL'),
     ...extra,
   };
@@ -180,6 +180,7 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
     },
 
     async signIn(request) {
+      if (!config.hostedSignInUrl) return json({ detail: 'Sign-in on the hosted page is not available on this site right now.' }, 503);
       const wanted = new URL(request.url).searchParams.get('return');
       const back = isLocalPath(wanted) ? wanted : config.afterSignIn ?? '/';
       const state = randomState();

@@ -34,6 +34,15 @@ const req = (path: string, init: RequestInit & { cookie?: string; headers?: Reco
 const cookiesOf = (res: Response) => res.headers.getSetCookie();
 
 describe('sign in', () => {
+  it('without the hosted page address the hand-over says so plainly, and the site own form still works', async () => {
+    const { site, calls } = setup(() => new Response(JSON.stringify({ sessionToken: 'marvin_ap_X', expiresAt: '2030-01-01T00:00:00Z', me: { email: 'a@b.test' } }), { status: 200 }), { hostedSignInUrl: undefined });
+    const handOver = await site.signIn(req('/auth/sign-in'));
+    expect(handOver.status).toBe(503);
+    expect(calls).toHaveLength(0);
+    const own = await site.passwordSignIn(req('/auth/password', { method: 'POST', headers: { origin: 'https://studio.example.com', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.test', password: 'pw' }) }));
+    expect(own.status).toBe(200);
+  });
+
   it('sends the visitor to Marvin with where to come back to and a state, kept in a cookie only the server reads', async () => {
     const { site } = setup();
     const res = await site.signIn(req('/auth/sign-in'));
@@ -270,5 +279,9 @@ describe('helpers', () => {
     const env = { MARVIN_API_URL: 'https://api.example.com', MARVIN_WORKSPACE_SLUG: 's', MARVIN_APP_CLIENT_TOKEN: 't', MARVIN_HOSTED_SIGN_IN_URL: 'https://m.example.com/site/s/sign-in', SITE_URL: 'https://x.example.com' };
     expect(siteUsersConfigFromEnv(env, { afterSignIn: '/studio/' })).toMatchObject({ apiUrl: 'https://api.example.com', clientToken: 't', afterSignIn: '/studio/' });
     expect(() => siteUsersConfigFromEnv({ ...env, MARVIN_APP_CLIENT_TOKEN: ' ' })).toThrow('MARVIN_APP_CLIENT_TOKEN is not set');
+    // the hosted page address is only for the hand-over: without it the config still builds
+    const { MARVIN_HOSTED_SIGN_IN_URL: _unused, ...withoutHosted } = env;
+    expect(siteUsersConfigFromEnv(withoutHosted).hostedSignInUrl).toBeUndefined();
+    expect(siteUsersConfigFromEnv({ ...env, MARVIN_HOSTED_SIGN_IN_URL: ' https://m.example.com/site/x/sign-in ' }).hostedSignInUrl).toBe('https://m.example.com/site/x/sign-in');
   });
 });

@@ -504,7 +504,7 @@ const person = await loadPerson();
 const projects = createRecordsClient({ route: 'projects' }); // the route the package gave the record type
 ```
 
-Environment: `MARVIN_API_URL`, `MARVIN_WORKSPACE_SLUG`, `MARVIN_APP_CLIENT_TOKEN` (a secret), `MARVIN_HOSTED_SIGN_IN_URL` (the workspace's sign-in page, shown on Marvin's Site users page), `SITE_URL`. The proxy passes on only the calls a person's own pages make (`me`, `me/password`, `my/...`), only with a session, and a change only from the site's own origin; the browser never sees the session token or the API client.
+Environment: `MARVIN_API_URL`, `MARVIN_WORKSPACE_SLUG`, `MARVIN_APP_CLIENT_TOKEN` (a secret), `SITE_URL`, and optionally `MARVIN_HOSTED_SIGN_IN_URL` (the workspace's sign-in page, shown on Marvin's Site users page; only the hosted hand-over needs it, the site's own form works without). The proxy passes on only the calls a person's own pages make (`me`, `me/password`, `my/...`), only with a session, and a change only from the site's own origin; the browser never sees the session token or the API client.
 
 ## Exports
 
