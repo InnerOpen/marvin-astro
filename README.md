@@ -482,7 +482,7 @@ Four small entry points, so a site holds only one-line wrappers:
 |---|---|
 | `@inneropen/marvin-astro/site-users` | `createSiteUsers(config)`: the Fetch handlers (`passwordSignIn`, `signIn`, `callback`, `signOut`, `me`, `proxy`) and `siteUsersConfigFromEnv`. |
 | `@inneropen/marvin-astro/site-users/pages` | `pagesFunctions()`: the same handlers as Cloudflare Pages Functions, configured from the Pages environment; a site that has not set it up answers 503 with a plain message. |
-| `@inneropen/marvin-astro/site-users/client` | What a page's script uses: `loadPerson()`, `signIn()`, `createRecordsClient({ route })` (list, get, remove, file) and `describePerson`. All go to the site's own address; none carries a token. |
+| `@inneropen/marvin-astro/site-users/client` | What a page's script uses: `loadPerson()`, `signIn()`, `loadKinds()` (what the workspace lets a person keep: each kind's route, title, order and fields), `createRecordsClient({ route })` (list, get, remove, file) and `describePerson`. All go to the site's own address; none carries a token. |
 | `@inneropen/marvin-astro/site-users/dev` | `siteUsersDev()`: an Astro integration that runs the site's `functions/` from Node during `astro dev` (no Cloudflare tooling needed). |
 
 ```ts
@@ -499,9 +499,10 @@ import { siteUsersDev } from '@inneropen/marvin-astro/site-users/dev';
 export default defineConfig({ integrations: [siteUsersDev()] });
 
 // in a page's script
-import { createRecordsClient, loadPerson, signIn } from '@inneropen/marvin-astro/site-users/client';
+import { createRecordsClient, loadKinds, loadPerson, signIn } from '@inneropen/marvin-astro/site-users/client';
 const person = await loadPerson();
-const projects = createRecordsClient({ route: 'projects' }); // the route the package gave the record type
+const kinds = await loadKinds(); // what this workspace offers, from its packages: build the tabs from this, not from assumptions
+const projects = createRecordsClient({ route: kinds.find((k) => k.slug === 'project')?.route ?? 'projects' });
 ```
 
 Environment: `MARVIN_API_URL`, `MARVIN_WORKSPACE_SLUG`, `MARVIN_APP_CLIENT_TOKEN` (a secret), `SITE_URL`, and optionally `MARVIN_HOSTED_SIGN_IN_URL` (the workspace's sign-in page, shown on Marvin's Site users page; only the hosted hand-over needs it, the site's own form works without). The proxy passes on only the calls a person's own pages make (`me`, `me/password`, `my/...`), only with a session, and a change only from the site's own origin; the browser never sees the session token or the API client.
