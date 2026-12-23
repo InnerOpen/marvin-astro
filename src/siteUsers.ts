@@ -285,7 +285,11 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
         return json({ detail: 'Marvin could not be reached.' }, 502);
       }
       const out = new Headers({ 'cache-control': 'no-store' });
+      // fetch hands over the body already decoded, so Marvin's content-length (of the compressed bytes) would no longer match it: a
+      // client, or the platform, then fails on the mismatch. Pass the length on only for a body that was not compressed.
+      const decoded = answer.headers.has('content-encoding');
       for (const name of ['content-type', 'content-disposition', 'content-length', 'content-range', 'accept-ranges', 'retry-after']) {
+        if (decoded && (name === 'content-length' || name === 'content-range')) continue;
         const value = answer.headers.get(name);
         if (value) out.set(name, value);
       }
