@@ -1,3 +1,10 @@
+## [2.6.1](https://github.com/InnerOpen/marvin-astro/compare/v2.6.0...v2.6.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **site-users:** the hosted page address is only for the hand-over ([#5](https://github.com/InnerOpen/marvin-astro/issues/5)) ([822a797](https://github.com/InnerOpen/marvin-astro/commit/822a797ad1fc228f3f043f98581d7e6abcc02bf8))
+
 # [2.6.0](https://github.com/InnerOpen/marvin-astro/compare/v2.5.0...v2.6.0) (2026-12-22)
 
 
