@@ -1,3 +1,10 @@
+# [2.7.0](https://github.com/InnerOpen/marvin-astro/compare/v2.6.2...v2.7.0) (2026-12-23)
+
+
+### Features
+
+* **site-users:** loadKinds, what a workspace lets a person keep ([#7](https://github.com/InnerOpen/marvin-astro/issues/7)) ([0473083](https://github.com/InnerOpen/marvin-astro/commit/0473083d9e5449e7fdf2a826bab004db21966b9d))
+
 ## [2.6.2](https://github.com/InnerOpen/marvin-astro/compare/v2.6.1...v2.6.2) (2026-12-23)
 
 
