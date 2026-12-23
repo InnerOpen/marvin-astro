@@ -213,6 +213,19 @@ describe('proxy', () => {
 
   const signedIn = { cookie: 'marvin_site_session=marvin_ap_T' };
 
+  it('does not pass on a content-length that belonged to the compressed body fetch already decoded', async () => {
+    const { site } = setup(() => new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': '21' } }));
+    const res = await site.proxy(req('/api/me/my/types', signedIn));
+    expect(res.headers.get('content-length')).toBeNull();
+    expect(res.headers.get('content-encoding')).toBeNull();
+    expect(await res.json()).toEqual([]);
+  });
+
+  it('still passes the length of a body that was not compressed (a file download)', async () => {
+    const { site } = setup(() => new Response('abc', { status: 200, headers: { 'content-type': 'application/pdf', 'content-length': '3' } }));
+    expect((await site.proxy(req('/api/me/my/files', signedIn))).headers.get('content-length')).toBe('3');
+  });
+
   it('passes a person own calls to Marvin with the API client and their session, never with what the browser sent as authority', async () => {
     const { site, calls } = setup(() => new Response('{"items":[]}', { status: 200, headers: { 'content-type': 'application/json' } }));
     const res = await site.proxy(req('/api/me/my/projects?limit=5', { ...signedIn, headers: { authorization: 'Bearer EVIL', 'x-app-session': 'EVIL', 'cf-connecting-ip': '203.0.113.9' } }));
