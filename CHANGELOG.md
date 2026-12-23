@@ -1,3 +1,10 @@
+## [2.6.2](https://github.com/InnerOpen/marvin-astro/compare/v2.6.1...v2.6.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **site-users:** the proxy answers the bare /api/me ([#6](https://github.com/InnerOpen/marvin-astro/issues/6)) ([e0d1b87](https://github.com/InnerOpen/marvin-astro/commit/e0d1b870e2b6435d83bcddbb2725cbfb27314b8a))
+
 ## [2.6.1](https://github.com/InnerOpen/marvin-astro/compare/v2.6.0...v2.6.1) (2026-12-23)
 
 
