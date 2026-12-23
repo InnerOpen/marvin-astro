@@ -202,6 +202,15 @@ describe('who and sign out', () => {
 });
 
 describe('proxy', () => {
+  it('answers the bare /api/me itself (a catch-all file takes it on Cloudflare), for a GET only', async () => {
+    const { site, calls } = setup();
+    const res = await site.proxy(req('/api/me'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ signedIn: false });
+    expect(calls).toHaveLength(0);
+    expect((await site.proxy(req('/api/me', { method: 'POST', headers: { origin: 'https://studio.example.com' } }))).status).toBe(405);
+  });
+
   const signedIn = { cookie: 'marvin_site_session=marvin_ap_T' };
 
   it('passes a person own calls to Marvin with the API client and their session, never with what the browser sent as authority', async () => {

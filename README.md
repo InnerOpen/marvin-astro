@@ -490,8 +490,8 @@ Four small entry points, so a site holds only one-line wrappers:
 import { pagesFunctions } from '@inneropen/marvin-astro/site-users/pages';
 export const onRequest = pagesFunctions({ afterSignIn: '/studio/' }).passwordSignIn;
 // functions/auth/sign-out.ts     -> .signOut        (POST)
-// functions/api/me.ts            -> .me             (GET: { signedIn, person })
-// functions/api/me/[[path]].ts   -> .proxy          (/api/me/... as the signed-in person)
+// functions/api/me/[[path]].ts   -> .proxy          (/api/me/... as the signed-in person; /api/me itself answers { signedIn, person })
+// (a separate functions/api/me.ts -> .me also works locally, but on Cloudflare the catch-all answers /api/me first: one file is enough)
 // functions/auth/sign-in.ts + callback.ts -> .signIn / .callback  (only for the hand-over to Marvin's hosted page)
 
 // astro.config.mjs (local development only; the build and Pages never see it)
