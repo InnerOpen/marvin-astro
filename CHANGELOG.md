@@ -1,3 +1,10 @@
+## [2.7.1](https://github.com/InnerOpen/marvin-astro/compare/v2.7.0...v2.7.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **site-users:** the proxy does not pass on the length of a body it received decoded ([#8](https://github.com/InnerOpen/marvin-astro/issues/8)) ([e455c83](https://github.com/InnerOpen/marvin-astro/commit/e455c83ab2e8acfa00e239168ac48c93e10c58f7))
+
 # [2.7.0](https://github.com/InnerOpen/marvin-astro/compare/v2.6.2...v2.7.0) (2026-12-23)
 
 
