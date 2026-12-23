@@ -154,7 +154,7 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
     return Number.isFinite(lasts) && lasts > 0 ? cookie(sessionName, token, { maxAge: lasts, secure }) : null;
   };
 
-  return {
+  const handlers: SiteUsers = {
     async passwordSignIn(request) {
       if (request.method.toUpperCase() !== 'POST') return json({ detail: 'Method not allowed.' }, 405);
       if (request.headers.get('origin') !== site.origin) return json({ detail: 'Not allowed from there.' }, 403);
@@ -248,6 +248,12 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
     async proxy(request, options = {}) {
       const base = options.prefix ?? '/api/me/';
       const url = new URL(request.url);
+      // On Cloudflare Pages a catch-all file (`api/me/[[path]].ts`) also answers `/api/me` itself, ahead of an `api/me.ts`: so the
+      // proxy hands the bare address to `me` rather than a 404.
+      if (url.pathname === base.slice(0, -1) || url.pathname === base) {
+        if (request.method.toUpperCase() !== 'GET') return json({ detail: 'Method not allowed.' }, 405);
+        return handlers.me(request);
+      }
       if (!url.pathname.startsWith(base)) return json({ detail: 'Not found.' }, 404);
       const raw = url.pathname.slice(base.length);
       // Nothing tricky in the path: no empty or dot segments, no encoded slashes or dots, only the calls a person's own pages make.
@@ -287,4 +293,5 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
       return new Response(answer.body, { status: answer.status, headers: out });
     },
   };
+  return handlers;
 }
