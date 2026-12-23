@@ -52,6 +52,91 @@ export async function loadPerson(options: { fetch?: FetchLike; endpoint?: string
   }
 }
 
+/** One field of a kind, as a site could draw a form or a list from it. */
+export interface SiteKindField {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+  options: string[] | null;
+  helpText: string | null;
+}
+
+/**
+ * One kind of thing this workspace lets a person keep (a project, a fabric, a measurement set), as its package declared it: where it lives
+ * (`route`), what to call it and say about it, and its fields. A site builds its pages from these instead of assuming them.
+ */
+export interface SiteKind {
+  slug: string;
+  name: string;
+  route: string;
+  /** The tab or page heading: the package's title, else its name. */
+  title: string;
+  intro: string | null;
+  emptyText: string | null;
+  icon: string | null;
+  order: number;
+  takesFiles: boolean;
+  fields: SiteKindField[];
+}
+
+const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+
+/** A kind made safe from whatever the server said (null when it is not one). */
+export function kindFrom(raw: unknown): SiteKind | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.slug !== 'string' || typeof r.route !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(r.route)) return null;
+  const name = text(r.name) ?? r.slug;
+  const fields = Array.isArray(r.fields) ? r.fields : [];
+  return {
+    slug: r.slug,
+    name,
+    route: r.route,
+    title: text(r.title) ?? name,
+    intro: text(r.intro),
+    emptyText: text(r.emptyText),
+    icon: text(r.icon),
+    order: typeof r.order === 'number' ? r.order : 100,
+    takesFiles: r.takesFiles === true,
+    fields: fields.flatMap((f): SiteKindField[] => {
+      if (!f || typeof f !== 'object') return [];
+      const x = f as Record<string, unknown>;
+      if (typeof x.key !== 'string' || typeof x.type !== 'string') return [];
+      return [
+        {
+          key: x.key,
+          label: text(x.label) ?? x.key,
+          type: x.type,
+          required: x.required === true,
+          options: Array.isArray(x.options) ? x.options.filter((o): o is string => typeof o === 'string') : null,
+          helpText: text(x.helpText),
+        },
+      ];
+    }),
+  };
+}
+
+/**
+ * What this workspace lets the signed-in person keep, in the order its packages gave. Ask once after sign-in and build the pages from it.
+ * Nothing installed is an empty list; a sign-out or a failure is told apart so a page can say which (see {@link RecordsError}).
+ */
+export async function loadKinds(options: { fetch?: FetchLike; base?: string } = {}): Promise<SiteKind[]> {
+  const doFetch = options.fetch ?? defaultFetch;
+  const base = (options.base ?? '/api/me').replace(/\/+$/, '');
+  let response: Response;
+  try {
+    response = await doFetch(`${base}/my/types`, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+  } catch {
+    throw new RecordsError('network', 'Could not reach the site.');
+  }
+  if (response.status === 401) throw new RecordsError('signed-out', 'You are signed out. Sign in again.', 401);
+  if (!response.ok) throw new RecordsError('server', `The site answered ${response.status}.`, response.status);
+  const body = await response.json().catch(() => null);
+  const kinds = (Array.isArray(body) ? body : []).map(kindFrom).filter((k): k is SiteKind => k !== null);
+  return kinds.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+}
+
 export type SignInErrorCode = 'invalid' | 'locked' | 'unavailable' | 'network';
 
 export class SignInError extends Error {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createRecordsClient, describePerson, loadPerson, personFrom, RecordsError, signIn, SignInError } from '../src/siteUsersClient.js';
+import { createRecordsClient, describePerson, kindFrom, loadKinds, loadPerson, personFrom, RecordsError, signIn, SignInError } from '../src/siteUsersClient.js';
 
 const answer = (status: number, body: unknown = {}) => async () => new Response(status === 204 ? null : JSON.stringify(body), { status });
 
@@ -76,5 +76,37 @@ describe('a person own records', () => {
     expect(await code(500)).toBe('server');
     expect(await createRecordsClient({ route: 'projects', fetch: async () => { throw new Error('offline'); } }).get('x').then(() => null, (e: RecordsError) => e.code)).toBe('network');
     expect(await createRecordsClient({ route: 'projects', fetch: answer(500) }).file('f')).toBeNull();
+  });
+});
+
+
+describe('what the workspace lets a person keep', () => {
+  const reply = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
+  it('reads the kinds from the site, in the package order, and fills in what a package left out', async () => {
+    const seen: string[] = [];
+    const kinds = await loadKinds({
+      fetch: async (url: string) => {
+        seen.push(String(url));
+        return new Response(
+          JSON.stringify([
+            { slug: 'fabric-item', name: 'Fabric', route: 'fabric', title: 'Fabric shelf', order: 30, takesFiles: true, fields: [{ key: 'name', label: 'Name', type: 'text', required: true }, { key: 'bad' }] },
+            { slug: 'project', name: 'Project', route: 'projects', fields: [] },
+            { slug: 'x', name: 'X', route: 'Bad Route', fields: [] },
+          ]),
+          { status: 200 },
+        );
+      },
+    });
+    expect(seen).toEqual(['/api/me/my/types']);
+    expect(kinds.map((k) => [k.route, k.title, k.order])).toEqual([['fabric', 'Fabric shelf', 30], ['projects', 'Project', 100]]);
+    expect(kinds[0]?.fields).toEqual([{ key: 'name', label: 'Name', type: 'text', required: true, options: null, helpText: null }]);
+    expect(kinds[0]?.takesFiles).toBe(true);
+  });
+  it('is an empty list when nothing is installed, and names a sign-out or a failure', async () => {
+    expect(await loadKinds({ fetch: reply([]) })).toEqual([]);
+    await expect(loadKinds({ fetch: reply({}, 401) })).rejects.toMatchObject({ code: 'signed-out' });
+    await expect(loadKinds({ fetch: reply({}, 500) })).rejects.toMatchObject({ code: 'server' });
+    await expect(loadKinds({ fetch: async () => { throw new Error('x'); } })).rejects.toMatchObject({ code: 'network' });
+    expect(kindFrom('nope')).toBeNull();
   });
 });
