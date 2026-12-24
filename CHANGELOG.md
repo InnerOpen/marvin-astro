@@ -1,3 +1,10 @@
+# [2.9.0](https://github.com/InnerOpen/marvin-astro/compare/v2.8.0...v2.9.0) (2026-12-24)
+
+
+### Features
+
+* **site-users:** the records client can create, update and upload ([#10](https://github.com/InnerOpen/marvin-astro/issues/10)) ([9dede63](https://github.com/InnerOpen/marvin-astro/commit/9dede63b719c2deeeb12ec05ace4b5a9252f6e5b))
+
 # [2.8.0](https://github.com/InnerOpen/marvin-astro/compare/v2.7.1...v2.8.0) (2026-12-24)
 
 
