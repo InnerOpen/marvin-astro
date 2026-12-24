@@ -174,6 +174,60 @@ describe('callback', () => {
   });
 });
 
+describe('passing a person on to another app of the workspace', () => {
+  const asked = '/hand-over?redirect=https%3A%2F%2Fcutter.example.com%2Fauth%2Fcallback&state=S9';
+  const location = 'https://cutter.example.com/auth/callback?code=CODE1&state=S9';
+
+  it('sends a person who is signed in on to the app with the code Marvin made, asking as the site and as that person', async () => {
+    const { site, calls } = setup(() => new Response(JSON.stringify({ location }), { status: 200 }));
+    const res = await site.passOn(req(asked, { cookie: 'marvin_site_session=marvin_ap_ME' }));
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(location);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://api.example.com/api/app-users/my-space/pass-on');
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toBe('Bearer marvin_sk_SECRET');
+    expect(headers['x-app-session']).toBe('marvin_ap_ME');
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ redirectUri: 'https://cutter.example.com/auth/callback', state: 'S9' });
+  });
+
+  it('sends a person who is not signed in to sign in first, and back to this address afterwards, asking Marvin nothing', async () => {
+    const { site, calls } = setup();
+    const res = await site.passOn(req(asked));
+    expect(res.status).toBe(302);
+    const to = new URL(res.headers.get('location') ?? '', 'https://studio.example.com');
+    expect(to.pathname).toBe('/sign-in/');
+    expect(to.searchParams.get('return')).toBe(asked);
+    expect(calls).toHaveLength(0);
+    const named = await setup(undefined, { signInPath: '/account/' }).site.passOn(req(asked));
+    expect(new URL(named.headers.get('location') ?? '', 'https://studio.example.com').pathname).toBe('/account/');
+  });
+
+  it('forgets a sign-in Marvin says has ended and asks to sign in again', async () => {
+    const { site } = setup(() => new Response('{}', { status: 401 }));
+    const res = await site.passOn(req(asked, { cookie: 'marvin_site_session=marvin_ap_OLD' }));
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toMatch(/^\/sign-in\/\?return=/);
+    expect(cookiesOf(res)[0]).toMatch(/^marvin_site_session=;.*Max-Age=0/);
+  });
+
+  it('says only that the app cannot be opened when Marvin refuses the address, and never sends the visitor anywhere on its own', async () => {
+    const { site } = setup(() => new Response(JSON.stringify({ detail: 'That address is not a page of an app of this site.' }), { status: 422 }));
+    const res = await site.passOn(req(asked.replace('cutter.example.com', 'evil.test'), { cookie: 'marvin_site_session=marvin_ap_ME' }));
+    expect(res.status).toBe(404);
+    expect(res.headers.get('location')).toBeNull();
+    const none = await setup().site.passOn(req('/hand-over?state=S9', { cookie: 'marvin_site_session=marvin_ap_ME' }));
+    expect(none.status).toBe(404);
+  });
+
+  it('answers 502 when Marvin cannot be reached', async () => {
+    const { site } = setup(() => {
+      throw new Error('down');
+    });
+    expect((await site.passOn(req(asked, { cookie: 'marvin_site_session=marvin_ap_ME' }))).status).toBe(502);
+  });
+});
+
 describe('who and sign out', () => {
   it('says nobody without a cookie, and who with one', async () => {
     const { site, calls } = setup(() => new Response(JSON.stringify({ kind: 'account', email: 'a@t.test' }), { status: 200 }));

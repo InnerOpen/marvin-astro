@@ -480,7 +480,7 @@ Four small entry points, so a site holds only one-line wrappers:
 
 | Import | What it is |
 |---|---|
-| `@inneropen/marvin-astro/site-users` | `createSiteUsers(config)`: the Fetch handlers (`passwordSignIn`, `signIn`, `callback`, `signOut`, `me`, `proxy`) and `siteUsersConfigFromEnv`. |
+| `@inneropen/marvin-astro/site-users` | `createSiteUsers(config)`: the Fetch handlers (`passwordSignIn`, `signIn`, `callback`, `passOn`, `signOut`, `me`, `proxy`) and `siteUsersConfigFromEnv`. |
 | `@inneropen/marvin-astro/site-users/pages` | `pagesFunctions()`: the same handlers as Cloudflare Pages Functions, configured from the Pages environment; a site that has not set it up answers 503 with a plain message. |
 | `@inneropen/marvin-astro/site-users/client` | What a page's script uses: `loadPerson()`, `signIn()`, `loadKinds()` (what the workspace lets a person keep: each kind's route, title, order and fields), `createRecordsClient({ route })` (list, get, remove, file) and `describePerson`. All go to the site's own address; none carries a token. |
 | `@inneropen/marvin-astro/site-users/dev` | `siteUsersDev()`: an Astro integration that runs the site's `functions/` from Node during `astro dev` (no Cloudflare tooling needed). |
@@ -506,6 +506,15 @@ const projects = createRecordsClient({ route: kinds.find((k) => k.slug === 'proj
 ```
 
 Environment: `MARVIN_API_URL`, `MARVIN_WORKSPACE_SLUG`, `MARVIN_APP_CLIENT_TOKEN` (a secret), `SITE_URL`, and optionally `MARVIN_HOSTED_SIGN_IN_URL` (the workspace's sign-in page, shown on Marvin's Site users page; only the hosted hand-over needs it, the site's own form works without). The proxy passes on only the calls a person's own pages make (`me`, `me/password`, `my/...`), only with a session, and a change only from the site's own origin; the browser never sees the session token or the API client.
+
+### A second tool that signs the same people in (no second password)
+
+A workspace can have another tool with its own server and address (Pattern Studio's cutter next to its site). Give it its **own** API client with the Site Sign-in permission and `app:origin` set to its address, and its own `SITE_URL`, token and `functions/` (`signIn`, `callback`, `signOut`, `proxy` as above). Then:
+
+- On the tool, set `MARVIN_HOSTED_SIGN_IN_URL` to the **site's** hand-over page (for example `https://site.example.com/hand-over`). The tool's `signIn` sends the visitor there with `redirect` (a page of the tool) and its own `state`, and its `callback` checks the `state` and spends the code with the tool's own client.
+- On the site, add `functions/hand-over.ts`: `export const onRequest = pagesFunctions().passOn;`. A person signed in to the site is sent on to the tool with a one-time code; anyone else goes to the site's sign-in page (`signInPath`, default `/sign-in/`) with `?return=` this address, so the site's sign-in page must send them back to `return` afterwards. The site's own sign-in is untouched.
+
+Marvin only sends a code to an address an enabled client of the workspace has given as its `app:origin`.
 
 ## Exports
 
