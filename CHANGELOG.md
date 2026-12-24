@@ -1,3 +1,10 @@
+# [2.8.0](https://github.com/InnerOpen/marvin-astro/compare/v2.7.1...v2.8.0) (2026-12-24)
+
+
+### Features
+
+* **site-users:** passOn, to sign a person in to another app of the workspace ([#9](https://github.com/InnerOpen/marvin-astro/issues/9)) ([17c3ff0](https://github.com/InnerOpen/marvin-astro/commit/17c3ff0e5374e16b07017a3314b412f2b0e03263))
+
 ## [2.7.1](https://github.com/InnerOpen/marvin-astro/compare/v2.7.0...v2.7.1) (2026-12-23)
 
 
