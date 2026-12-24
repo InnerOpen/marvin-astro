@@ -175,7 +175,7 @@ export async function signIn(options: { email: string; password: string; fetch?:
   return person;
 }
 
-export type RecordsErrorCode = 'signed-out' | 'missing' | 'server' | 'timeout' | 'network';
+export type RecordsErrorCode = 'signed-out' | 'missing' | 'invalid' | 'server' | 'timeout' | 'network';
 
 export class RecordsError extends Error {
   readonly code: RecordsErrorCode;
@@ -205,26 +205,49 @@ export interface RecordsClient {
   remove(id: string): Promise<void>;
   /** A file the person owns, as bytes; null when it cannot be fetched (a picture is a courtesy). */
   file(fileId: string): Promise<Uint8Array | null>;
+  /** Make a record of this kind from its fields (a file field holds the id `upload` gave). A refusal of the data is a RecordsError "invalid" with Marvin's own words. */
+  create(data: Record<string, unknown>): Promise<SiteRecord>;
+  /** Change only the fields given; `null` removes a field (and a file it stops naming is deleted with it). */
+  update(id: string, data: Record<string, unknown>): Promise<SiteRecord>;
+  /** Keep a file for a record of this kind (needs the `kind` option: the kind's slug). Returns the file's id, to put in a file field. */
+  upload(file: Blob, name?: string): Promise<{ id: string }>;
+  /** Delete a file that no record names (one that was uploaded and not used). */
+  removeFile(fileId: string): Promise<void>;
 }
 
 /**
  * The person's own records of one kind, by the route the package gave it (`projects`). `base` is where the site's proxy is (`/api/me`).
  * A 401 is "signed-out", a 404 "missing", anything else a plain message; nothing leaks a token because there is none to leak.
  */
-export function createRecordsClient(options: { route: string; fetch?: FetchLike; base?: string; timeoutMs?: number }): RecordsClient {
+export function createRecordsClient(options: { route: string; kind?: string; fetch?: FetchLike; base?: string; timeoutMs?: number }): RecordsClient {
   const doFetch = options.fetch ?? defaultFetch;
   const base = (options.base ?? '/api/me').replace(/\/+$/, '');
   const timeoutMs = options.timeoutMs ?? 20_000;
   const PAGE = 100;
   const MAX_PAGES = 20;
 
-  async function call(method: string, path: string, as: 'json' | 'bytes' = 'json'): Promise<unknown> {
+  /** Marvin's own words for a refusal: `detail` is a sentence, or a list of `{ msg }`. */
+  async function reason(response: Response): Promise<string> {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const detail = body?.detail;
+    if (typeof detail === 'string' && detail.trim()) return detail.trim().slice(0, 300);
+    if (Array.isArray(detail)) {
+      const first = detail.map((d) => (d && typeof d === 'object' ? (d as { msg?: unknown }).msg : null)).find((m) => typeof m === 'string');
+      if (typeof first === 'string') return first.slice(0, 300);
+    }
+    return `The site answered ${response.status}.`;
+  }
+
+  async function call(method: string, path: string, as: 'json' | 'bytes' = 'json', send?: { json?: unknown; form?: FormData; timeout?: number }): Promise<unknown> {
     const control = new AbortController();
-    const timer = setTimeout(() => control.abort(), timeoutMs);
+    const timer = setTimeout(() => control.abort(), send?.timeout ?? timeoutMs);
     try {
+      const headers: Record<string, string> = { Accept: as === 'json' ? 'application/json' : '*/*' };
+      if (send?.json !== undefined) headers['Content-Type'] = 'application/json';
       const response = await doFetch(`${base}/${path}`, {
         method,
-        headers: { Accept: as === 'json' ? 'application/json' : '*/*' },
+        headers,
+        body: send?.json !== undefined ? JSON.stringify(send.json) : send?.form,
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
@@ -232,6 +255,7 @@ export function createRecordsClient(options: { route: string; fetch?: FetchLike;
       });
       if (response.status === 401) throw new RecordsError('signed-out', 'You are signed out. Sign in again.', 401);
       if (response.status === 404) throw new RecordsError('missing', 'That is not in your space.', 404);
+      if ([400, 409, 411, 413, 415, 422].includes(response.status)) throw new RecordsError('invalid', await reason(response), response.status);
       if (!response.ok) throw new RecordsError('server', `The site answered ${response.status}.`, response.status);
       if (response.status === 204) return null;
       if (as === 'bytes') return new Uint8Array(await response.arrayBuffer());
@@ -280,6 +304,23 @@ export function createRecordsClient(options: { route: string; fetch?: FetchLike;
       } catch {
         return null;
       }
+    },
+    async create(data) {
+      return asRecord(await call('POST', `my/${route}`, 'json', { json: { data } }));
+    },
+    async update(id, data) {
+      return asRecord(await call('PATCH', `my/${route}/${encodeURIComponent(id)}`, 'json', { json: { data } }));
+    },
+    async upload(file, name) {
+      if (!options.kind) throw new RecordsError('invalid', 'This client was made without the kind to keep files for.');
+      const form = new FormData();
+      form.append('file', file, name ?? (file as { name?: string }).name ?? 'file');
+      const answer = (await call('POST', `my/files?type=${encodeURIComponent(options.kind)}`, 'json', { form, timeout: 120_000 })) as { id?: unknown } | null;
+      if (typeof answer?.id !== 'string' || !answer.id) throw new RecordsError('server', "The site's answer to an upload was not what was expected.");
+      return { id: answer.id };
+    },
+    async removeFile(fileId) {
+      await call('DELETE', `my/files/${encodeURIComponent(fileId)}`);
     },
   };
 }

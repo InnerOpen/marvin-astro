@@ -482,7 +482,7 @@ Four small entry points, so a site holds only one-line wrappers:
 |---|---|
 | `@inneropen/marvin-astro/site-users` | `createSiteUsers(config)`: the Fetch handlers (`passwordSignIn`, `signIn`, `callback`, `passOn`, `signOut`, `me`, `proxy`) and `siteUsersConfigFromEnv`. |
 | `@inneropen/marvin-astro/site-users/pages` | `pagesFunctions()`: the same handlers as Cloudflare Pages Functions, configured from the Pages environment; a site that has not set it up answers 503 with a plain message. |
-| `@inneropen/marvin-astro/site-users/client` | What a page's script uses: `loadPerson()`, `signIn()`, `loadKinds()` (what the workspace lets a person keep: each kind's route, title, order and fields), `createRecordsClient({ route })` (list, get, remove, file) and `describePerson`. All go to the site's own address; none carries a token. |
+| `@inneropen/marvin-astro/site-users/client` | What a page's script uses: `loadPerson()`, `signIn()`, `loadKinds()` (what the workspace lets a person keep: each kind's route, title, order and fields), `createRecordsClient({ route, kind })` (list, get, remove, file, and `create`, `update`, `upload` and `removeFile` for a person's own records and files; a refusal of the data is a `RecordsError` "invalid" carrying Marvin's own sentence) and `describePerson`. All go to the site's own address; none carries a token. |
 | `@inneropen/marvin-astro/site-users/dev` | `siteUsersDev()`: an Astro integration that runs the site's `functions/` from Node during `astro dev` (no Cloudflare tooling needed). |
 
 ```ts
