@@ -25,7 +25,7 @@ const notAvailable = () =>
   });
 
 /** The handlers for a site. `extra` overrides the defaults a site wants (where to land after signing in or out, the error page). */
-export function pagesFunctions(extra: Partial<SiteUsersConfig> = {}): Record<'passwordSignIn' | 'signIn' | 'callback' | 'signOut' | 'me' | 'proxy', PagesHandler> {
+export function pagesFunctions(extra: Partial<SiteUsersConfig> = {}): Record<'passwordSignIn' | 'signIn' | 'callback' | 'passOn' | 'signOut' | 'me' | 'proxy', PagesHandler> {
   const guarded =
     (run: (site: SiteUsers, request: Request) => Promise<Response>): PagesHandler =>
     async ({ request, env }) => {
@@ -40,6 +40,7 @@ export function pagesFunctions(extra: Partial<SiteUsersConfig> = {}): Record<'pa
     passwordSignIn: guarded((site, request) => site.passwordSignIn(request)),
     signIn: guarded((site, request) => site.signIn(request)),
     callback: guarded((site, request) => site.callback(request)),
+    passOn: guarded((site, request) => site.passOn(request)),
     signOut: guarded((site, request) => site.signOut(request)),
     me: guarded((site, request) => site.me(request)),
     proxy: guarded((site, request) => site.proxy(request)),

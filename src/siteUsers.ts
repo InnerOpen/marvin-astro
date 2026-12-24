@@ -11,6 +11,10 @@
  *   1. `signIn`   sends the visitor to Marvin's hosted sign-in page with where to come back to and a random `state`.
  *   2. `callback` is that address: it checks `state`, swaps `code` for a session, sets the session cookie.
  *   3. `proxy`    passes `/api/me/...` on to Marvin as the signed-in person; `me` says who that is; `signOut` ends it.
+ *
+ * A second tool of the same workspace (its own server, its own address, its own API client with `app:origin`) can sign the same person in
+ * without a second password: it uses `signIn` and `callback` as above, with `hostedSignInUrl` set to the site's `passOn` page; the site's
+ * `passOn` takes the person's site sign-in to Marvin and sends them on to the tool with a one-time code.
  */
 
 export interface SiteUsersConfig {
@@ -32,6 +36,8 @@ export interface SiteUsersConfig {
   afterSignOut?: string;
   /** Where a failed sign-in lands. Default `/sign-in/?error=1`. */
   signInErrorPath?: string;
+  /** The site's own sign-in page, where `passOn` sends a person who is not signed in yet (with `?return=` the page to come back to). Default `/sign-in/`. */
+  signInPath?: string;
   /** Prefix of the two cookies (`<prefix>_session`, `<prefix>_state`). Default `marvin_site`. */
   cookiePrefix?: string;
   /** The Fetch to use (tests). Default the global one. */
@@ -59,6 +65,8 @@ export interface SiteUsers {
   /** The hand-over: to Marvin's hosted sign-in page and back (site accounts only; needs the site address set in Marvin). */
   signIn(request: Request): Promise<Response>;
   callback(request: Request): Promise<Response>;
+  /** For another app of the workspace that asks to sign a person in: `GET ?redirect=<a page of that app>&state=<its own>`. A person signed in to this site is sent to `redirect` with a one-time code; anyone else is sent to sign in first. */
+  passOn(request: Request): Promise<Response>;
   signOut(request: Request): Promise<Response>;
   me(request: Request): Promise<Response>;
   proxy(request: Request, options?: { prefix?: string }): Promise<Response>;
@@ -217,6 +225,32 @@ export function createSiteUsers(config: SiteUsersConfig): SiteUsers {
         // a malformed value: the default
       }
       return redirect(landing, [cookie(sessionName, body.sessionToken, { maxAge: lasts, secure }), clearState()]);
+    },
+
+    async passOn(request) {
+      const url = new URL(request.url);
+      const wanted = url.searchParams.get('redirect');
+      const state = url.searchParams.get('state');
+      // Not signed in here (yet): sign in first, then come back to this same address.
+      const signInFirst = (cookies: string[] = []) => {
+        const page = new URL(config.signInPath ?? '/sign-in/', site.origin);
+        page.searchParams.set('return', `${url.pathname}${url.search}`);
+        return redirect(`${page.pathname}${page.search}`, cookies);
+      };
+      const session = readCookie(request, sessionName);
+      if (!session) return signInFirst();
+      if (!wanted || wanted.length > 1000 || (state ?? '').length > 500) return json({ detail: 'Not found.' }, 404);
+      let answer: Response;
+      try {
+        answer = await marvin('POST', '/pass-on', { session, json: { redirectUri: wanted, state }, visitorIp: visitorIp(request) });
+      } catch {
+        return json({ detail: 'Marvin could not be reached.' }, 502);
+      }
+      if (answer.status === 401) return signInFirst([clearSession()]); // the sign-in here has ended
+      if (!answer.ok) return json({ detail: 'That app cannot be opened from here.' }, 404);
+      const body = (await answer.json().catch(() => null)) as { location?: string } | null;
+      if (!body?.location) return json({ detail: 'That app cannot be opened from here.' }, 502);
+      return redirect(body.location);
     },
 
     async signOut(request) {
