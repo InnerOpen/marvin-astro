@@ -80,6 +80,51 @@ describe('a person own records', () => {
 });
 
 
+describe('a person own records: making and changing them', () => {
+  const made = { id: 'n1', type: 'fabric-item', data: { name: 'Navy' }, createdAt: null, updateAt: null };
+
+  it('makes a record and changes only the fields given, sending JSON through the proxy', async () => {
+    const seen: { method?: string; url: string; body?: unknown; type?: string | null }[] = [];
+    const fetch = async (url: string, init?: RequestInit) => {
+      seen.push({ method: init?.method, url, body: init?.body, type: (init?.headers as Record<string, string>)?.['Content-Type'] ?? null });
+      return new Response(JSON.stringify(made), { status: init?.method === 'POST' ? 201 : 200 });
+    };
+    const client = createRecordsClient({ route: 'fabric', fetch });
+    expect((await client.create({ name: 'Navy' })).id).toBe('n1');
+    expect((await client.update('n 1', { color: null })).type).toBe('fabric-item');
+    expect(seen[0]).toMatchObject({ method: 'POST', url: '/api/me/my/fabric', type: 'application/json' });
+    expect(JSON.parse(String(seen[0].body))).toEqual({ data: { name: 'Navy' } });
+    expect(seen[1]).toMatchObject({ method: 'PATCH', url: '/api/me/my/fabric/n%201' });
+    expect(JSON.parse(String(seen[1].body))).toEqual({ data: { color: null } });
+  });
+
+  it("gives Marvin's own words when the data is refused, as a plain sentence or a list", async () => {
+    const refused = (detail: unknown, status = 422) => createRecordsClient({ route: 'fabric', fetch: async () => new Response(JSON.stringify({ detail }), { status }) }).create({}).then(() => null, (e: RecordsError) => e);
+    const text = await refused("Field 'name': Required field is missing or null");
+    expect(text).toMatchObject({ code: 'invalid', message: "Field 'name': Required field is missing or null", status: 422 });
+    expect((await refused([{ msg: 'Too long' }]))?.message).toBe('Too long');
+    expect(await refused('x', 413)).toMatchObject({ code: 'invalid', status: 413 });
+    expect(await refused(undefined, 422)).toMatchObject({ code: 'invalid', message: 'The site answered 422.' });
+  });
+
+  it('keeps a file for the kind as multipart under the kind, and gives back its id; deletes one not used', async () => {
+    const seen: { method?: string; url: string; body?: unknown }[] = [];
+    const fetch = async (url: string, init?: RequestInit) => {
+      seen.push({ method: init?.method, url, body: init?.body });
+      return init?.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ id: 'file-1' }), { status: 201 });
+    };
+    const client = createRecordsClient({ route: 'projects', kind: 'project', fetch });
+    expect(await client.upload(new Blob(['%PDF'], { type: 'application/pdf' }), 'pattern.pdf')).toEqual({ id: 'file-1' });
+    const form = seen[0].body as FormData;
+    expect(seen[0]).toMatchObject({ method: 'POST', url: '/api/me/my/files?type=project' });
+    expect((form.get('file') as File).name).toBe('pattern.pdf');
+    await client.removeFile('file-1');
+    expect(seen[1]).toMatchObject({ method: 'DELETE', url: '/api/me/my/files/file-1' });
+    await expect(createRecordsClient({ route: 'projects', fetch }).upload(new Blob(['x']))).rejects.toMatchObject({ code: 'invalid' });
+    await expect(createRecordsClient({ route: 'projects', kind: 'project', fetch: async () => new Response('{}', { status: 201 }) }).upload(new Blob(['x']))).rejects.toMatchObject({ code: 'server' });
+  });
+});
+
 describe('what the workspace lets a person keep', () => {
   const reply = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
   it('reads the kinds from the site, in the package order, and fills in what a package left out', async () => {
